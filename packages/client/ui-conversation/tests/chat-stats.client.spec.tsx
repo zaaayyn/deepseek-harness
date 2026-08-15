@@ -188,7 +188,12 @@ describe('StatsLine', () => {
     source: { getSnapshot(): ConversationSnapshot; subscribe(fn: () => void): () => void },
     values: Record<string, unknown> = { tokenUsage: USAGE },
   ): StatsLineProps {
-    return { useSession: bindSnapshotSelector(source), useProjection: projections(values), t: tEn }
+    return {
+      useSession: bindSnapshotSelector(source),
+      useProjection: projections(values),
+      t: tEn,
+      renderSlot: () => null,
+    }
   }
 
   it('renders the grouped stats row and hides a brand-new empty session', () => {

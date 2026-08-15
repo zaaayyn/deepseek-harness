@@ -5,7 +5,7 @@
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ConversationSnapshot, UseProjection } from '@deepseek-ai/dsh-client-runtime/client'
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderSlots, SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: merges the sessionStats key into SessionProjectionMap for useProjection.
 import type {} from '@deepseek-ai/dsh-session-stats/client'
 import type { ContextPressureProjection, TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
@@ -152,15 +152,17 @@ export function contextOccupancy(
   }
 }
 
-/** Props: the conversation-snapshot selector plus the projection read seat. */
+/** Props: the conversation-snapshot selector, the projection read seat, and the stats-row child slot. */
 export interface StatsLineProps {
   useSession: SnapshotSelectorHook<ConversationSnapshot>
   useProjection: UseProjection
   /** The owning dock's locale seat. */
   t: ComposerBarProps['t']
+  /** The additive stats-row readout seat (e.g. the stats-balance segment). */
+  renderSlot: PropsRenderSlots<'conversation.composer.dock.stats'>['renderSlot']
 }
 
-export const StatsLine = memo(function StatsLine({ useSession, useProjection, t }: StatsLineProps) {
+export const StatsLine = memo(function StatsLine({ useSession, useProjection, t, renderSlot }: StatsLineProps) {
   const settledNodes = useSession(s => s.chat.legacy.nodes)
   const usage = useProjection('tokenUsage')
   // Every figure rides the durable sessionStats projection, so paging and
@@ -204,8 +206,13 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
     }))
   }
   const line = groups.join(' | ')
-  // The row elides with ellipsis when overlong; a delayed hover tooltip carries
-  // the full line, enabled only while content is actually clipped.
+  // The additive stats-row readout (e.g. the stats-balance segment) rides
+  // the same pipe-separated row, after every built-in group.
+  const extra = renderSlot('conversation.composer.dock.stats', {})
+  // The row wraps instead of eliding (StatsLine.module.css), so the hover
+  // tooltip below is a fallback for exotic containers that reintroduce
+  // single-line clipping; it stays enabled only while content is actually
+  // clipped.
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [truncated, setTruncated] = useState(false)
   useLayoutEffect(() => {
@@ -218,7 +225,7 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
     observer.observe(el)
     return () => { observer.disconnect() }
   }, [line])
-  if (groups.length === 0) return null
+  if (groups.length === 0 && extra === null) return null
   return (
     <Tooltip label={line} side="top" delayMs={500} disabled={!truncated}>
       <div ref={rootRef} className={css.root}>
@@ -228,6 +235,12 @@ export const StatsLine = memo(function StatsLine({ useSession, useProjection, t 
             <span>{group}</span>
           </Fragment>
         ))}
+        {extra !== null && (
+          <Fragment>
+            {groups.length > 0 && <><span className={css.sep} aria-hidden>|</span>{' '}</>}
+            <span>{extra}</span>
+          </Fragment>
+        )}
       </div>
     </Tooltip>
   )

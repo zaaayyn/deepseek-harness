@@ -135,6 +135,12 @@
         surfaceContext: true
         trustedHosts: !!js ctx.webStartup.trustedHosts
 
+    # Platform balance gateway: serves the balance readout route for the
+    # stats-row segment. Per-route endpoints are plugin config; the official
+    # DeepSeek route needs none (DEEPSEEK_API_KEY + /user/balance defaults).
+    - id: stats-balance
+      name: '@deepseek-ai/dsh-host-stats-balance'
+
     # The client-plugin reload chain, always mounted: it is idle until a
     # rebuild watcher (pnpm run dev:web) actually rewrites client bundles. It
     # is a row rather than a child of web-runtime because its node half is a
@@ -197,6 +203,11 @@
 
     - id: ui-conversation
       name: '@deepseek-ai/dsh-client-ui-conversation'
+
+    # Stats-row additive readout: the stats-balance segment under the
+    # composer (declared hole: conversation.composer.dock.stats).
+    - id: ui-stats-balance
+      name: '@deepseek-ai/dsh-client-ui-stats-balance'
 
     # Tool call tree, generic fallback, and keyed business Tool views.
     - id: ui-tool

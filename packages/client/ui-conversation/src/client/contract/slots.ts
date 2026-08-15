@@ -169,6 +169,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      */
     'conversation.composer.dock': { kind: 'list'; scope: 'session'; owner: InputZone }
     /**
+     * One additive readout inside the stats row under the composer card (the
+     * shipped session-stats line): a plugin-owned segment rendered inline with
+     * the pipe-separated groups. Session scope; the occupant reads its own
+     * data through the standard kit and its store — the owner passes nothing.
+     */
+    'conversation.composer.dock.stats': { kind: 'single'; scope: 'session' }
+    /**
      * The left end of the tool row INSIDE the composer card, after the
      * resident chrome (access mode, plan, attach) — the seat for a small
      * always-visible control. Entries sit beside that chrome, never replace

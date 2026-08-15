@@ -63,8 +63,11 @@ export class PlatformBalanceController {
 
   /**
    * @param fetchImpl - the HTTP fetch implementation (browser fetch in production).
+   * The default is bound to the global: the controller calls it as a method
+   * (`this.fetchImpl(...)`), and the native browser fetch requires
+   * `this === window` — an unbound reference would throw "Illegal invocation".
    */
-  constructor(private readonly fetchImpl: typeof fetch = fetch) {}
+  constructor(private readonly fetchImpl: typeof fetch = fetch.bind(globalThis)) {}
 
   /**
    * Fetch one session's balance outcome and fold it into the store.

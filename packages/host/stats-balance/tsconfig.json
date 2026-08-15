@@ -21,6 +21,9 @@
       "path": "../../credentials/credentials"
     },
     {
+      "path": "../../session/session-persistence"
+    },
+    {
       "path": "../webserver"
     },
     {

@@ -9,6 +9,7 @@ import {
   type BalanceGatewayDeps,
   type BalanceSnapshot,
 } from '../src/balance.ts'
+import { providerFromLog } from '../src/index.ts'
 
 /** A stub Response shaped like DeepSeek's balance payload. */
 function jsonResponse(status: number, payload: unknown): Response {
@@ -49,6 +50,22 @@ describe('route and ref conventions', () => {
     expect(() => { validateProviderConfigKeys('x', { balanceUrl: 'u', keyRef: 'K' }) }).not.toThrow()
     expect(() => { validateProviderConfigKeys('x', { balanaceUrl: 'u' } as never) })
       .toThrow(/unknown key "balanaceUrl"/)
+  })
+})
+
+describe('providerFromLog', () => {
+  it('returns the latest request header provider', () => {
+    const events = [
+      { type: 'user/message', data: {} },
+      { type: 'request/header', data: { header: { config: { provider: 'deepseek-official', model: 'm1' } } } },
+      { type: 'request/header', data: { header: { config: { provider: 'custom-x', model: 'm2' } } } },
+    ]
+    expect(providerFromLog(events)).toBe('custom-x')
+  })
+
+  it('returns undefined for logs without a request header', () => {
+    expect(providerFromLog([])).toBeUndefined()
+    expect(providerFromLog([{ type: 'user/message', data: {} }])).toBeUndefined()
   })
 })
 

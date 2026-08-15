@@ -136,7 +136,8 @@ describe('PlatformBalanceController', () => {
   it('maps failure reasons onto display phases', async () => {
     for (const [reason, status] of [
       ['unconfigured', 'unconfigured'],
-      ['unsupported', 'unsupported'],
+      ['unsupported', 'idle'],
+      ['invalid-provider', 'idle'],
       ['fetch-failed', 'error'],
     ] as const) {
       const controller = new PlatformBalanceController(jsonFetch({ ok: false, reason }))

@@ -15,8 +15,10 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-// Type-only: pulls dsh-agent's `ctx.agents` Context merge into this module.
+// Type-only: pulls dsh-agent's `ctx.agents` and dsh-session-persistence's
+// `ctx.sessionPersistence` Context merges into this module.
 import type {} from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import {
@@ -53,12 +55,45 @@ function validateConfig(config: PlatformBalanceConfig): void {
   }
 }
 
-/** Resolve the provider route currently serving a session, from its live agent. */
-function providerOfSession(ctx: Context, sessionId: string): string | undefined {
+/**
+ * The provider route a session's requests used, from its durable log.
+ * @param events - the session's validated event log (newest last).
+ * @returns the latest request header's provider route, or undefined when the
+ * session never sent a model request.
+ */
+export function providerFromLog(events: readonly { type: string; data?: unknown }[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event?.type !== 'request/header') continue
+    const data = event.data as { header?: { config?: { provider?: unknown } } } | undefined
+    const provider = data?.header?.config?.provider
+    if (typeof provider === 'string') return provider
+  }
+  return undefined
+}
+
+/**
+ * Resolve the provider route currently serving a session: the live agent's
+ * latest logged header first, then the durable log (covers sessions attached
+ * in an earlier process). Returns undefined when the session has no model
+ * request on record.
+ */
+async function providerOfSession(ctx: Context, sessionId: string): Promise<string | undefined> {
   const agents = ctx.get('agents')
-  if (agents === undefined) return undefined
-  const agent = agents.get(sessionId as SessionId)
-  return agent?.session.requestHeader()?.config.provider
+  if (agents !== undefined) {
+    const agent = agents.get(sessionId as SessionId)
+    const provider = agent?.session.requestHeader()?.config.provider
+    if (provider !== undefined) return provider
+  }
+  const persistence = ctx.get('sessionPersistence')
+  if (persistence === undefined) return undefined
+  try {
+    const inspection = await persistence.inspect(sessionId as SessionId)
+    return providerFromLog(inspection.events)
+  } catch {
+    // Session missing or unreadable: no provider on record.
+    return undefined
+  }
 }
 
 /** Write one JSON outcome with a no-store cache policy. */
@@ -95,7 +130,7 @@ export function apply(ctx: Context, config: PlatformBalanceConfig): void {
         const url = new URL(req.url ?? '/', 'http://localhost')
         const session = url.searchParams.get('session')
         const explicit = url.searchParams.get('provider')
-        const route = explicit ?? (session === null ? undefined : providerOfSession(ctx, session))
+        const route = explicit ?? (session === null ? undefined : await providerOfSession(ctx, session))
         if (route === undefined) {
           writeJson(res, { ok: false, reason: 'invalid-provider', message: 'no provider route for this session' })
           return

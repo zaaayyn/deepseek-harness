@@ -43,7 +43,7 @@ export interface PlatformBalanceState {
 /** Map a wire failure reason onto its display phase. */
 function phaseOf(reason: string): BalanceStatus {
   return reason === 'unconfigured' ? 'unconfigured'
-    : reason === 'unsupported' ? 'unsupported'
+    : reason === 'unsupported' || reason === 'invalid-provider' ? 'idle'
       : 'error'
 }
 

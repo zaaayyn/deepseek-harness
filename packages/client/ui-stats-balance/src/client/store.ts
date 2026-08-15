@@ -79,8 +79,16 @@ export class PlatformBalanceController {
     let outcome: BalanceWire
     try {
       const response = await this.fetchImpl(`${BALANCE_ROUTE_PATH}?session=${encodeURIComponent(sessionId)}`)
+      if (!response.ok) {
+        console.error(`stats-balance: HTTP ${response.status} for session ${String(sessionId)}`)
+        this.store.update((s) => {
+          s.bySession[sessionId] = { ...(s.bySession[sessionId] ?? { status: 'error' }), status: 'error' }
+        })
+        return
+      }
       outcome = await response.json() as BalanceWire
-    } catch {
+    } catch (error) {
+      console.error('stats-balance: balance fetch failed', error)
       if (generation !== this.generation) return
       this.store.update((s) => {
         s.bySession[sessionId] = { ...(s.bySession[sessionId] ?? { status: 'error' }), status: 'error' }
@@ -103,6 +111,7 @@ export class PlatformBalanceController {
         }
       })
     } else {
+      console.warn(`stats-balance: ${outcome.reason}${outcome.message === undefined ? '' : `: ${outcome.message}`} for session ${String(sessionId)}`)
       this.store.update((s) => {
         s.bySession[sessionId] = {
           ...(s.bySession[sessionId] ?? { status: 'error' }),

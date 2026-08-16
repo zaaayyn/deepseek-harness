@@ -17,15 +17,19 @@
  * syscall) is narrowed by re-canonicalizing immediately before delegating and
  * is accepted for this threat model.
  *
- * Per-call policy: `read-only` denies every mutation; `workspace-write` allows
- * a mutation only when the target canonicalizes under the policy's workspace
- * root or a platform temp area (the SAME writable-root set Seatbelt grants,
- * derived from the one `writableRoots` function so bash and fs cannot drift);
- * `danger-full-access` delegates unfenced. A denial throws the structured
- * `FS_SANDBOX_DENIED` — no text inference is needed (unlike bash's kernel
+ * Per-call policy: protected paths are refused first in EVERY mode (a
+ * deployment-configured deny-list that even `danger-full-access` and an
+ * approved escalation cannot override); `read-only` denies every other
+ * mutation; `workspace-write` allows a mutation only when the target
+ * canonicalizes under the policy's workspace root or a platform temp area (the
+ * SAME writable-root set Seatbelt grants, derived from the one `writableRoots`
+ * function so bash and fs cannot drift); `danger-full-access` delegates the
+ * remaining calls unfenced. A denial throws the structured `FS_SANDBOX_DENIED`
+ * or `FS_PROTECTED_PATH` — no text inference is needed (unlike bash's kernel
  * stderr), because an in-process fence knows exactly what it refused. The
  * escalation retry lives in the tool layer (`@deepseek-ai/dsh-tool-fs`),
- * exactly as bash's does.
+ * exactly as bash's does; a protected-path refusal deliberately has no
+ * escalation, because no wider mode would make it pass.
  *
  * @module @deepseek-ai/dsh-fs-sandbox
  */
@@ -115,25 +119,42 @@ export class SandboxedFileSystem extends LocalFileSystem {
   /**
    * Enforce the per-call policy against `target` and return the EXACT target the
    * mutation must use, so the checked identity is the mutated one (no
-   * check-here-write-there TOCTOU). `read-only` denies; `workspace-write`
-   * re-canonicalizes NOW (`resolve` realpaths the deepest existing ancestor,
-   * reflecting a concurrently swapped symlink), requires containment under a
-   * writable root, and returns THAT fresh target; `danger-full-access` returns
-   * the caller's target unfenced. Throws the structured `FS_SANDBOX_DENIED` on
-   * refusal — the tool layer maps it to the model-facing `[sandbox: …]` marker
-   * and the escalation hint.
+   * check-here-write-there TOCTOU). Protected paths are refused FIRST, in every
+   * mode — a protected mutation outranks `danger-full-access` and an approved
+   * escalation, and throws the distinct `FS_PROTECTED_PATH` (the tool layer
+   * renders it without the escalation hint, because no wider mode would pass).
+   * `read-only` denies; `workspace-write` re-canonicalizes NOW (`resolve`
+   * realpaths the deepest existing ancestor, reflecting a concurrently swapped
+   * symlink), requires containment under a writable root, and returns THAT
+   * fresh target; `danger-full-access` returns the caller's target unfenced
+   * unless the protected check canonicalized and cleared it. Throws the
+   * structured `FS_SANDBOX_DENIED` / `FS_PROTECTED_PATH` on refusal — the tool
+   * layer maps them to the model-facing `[sandbox: …]` markers.
    */
   private async checkedTarget(target: FsTarget, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsTarget> {
     const policy = sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
     const { mode } = policy
-    if (mode === 'danger-full-access') return target
+    // Protected containment uses the same fresh-canonicalization TOCTOU
+    // narrowing as workspace-write below, and delegates with THAT fresh target
+    // when it ran, so the checked identity stays the mutated one.
+    let fresh: FsTarget | undefined
+    const protectedRoots = policy.protectedPaths ?? []
+    if (protectedRoots.length > 0) {
+      fresh = await this.resolve(target.displayPath)
+      for (const root of protectedRoots) {
+        if (await isPathUnder(fresh.targetKey, root)) {
+          throw new FsError(`cannot write "${target.displayPath}": file access denied under a protected path`, 'FS_PROTECTED_PATH')
+        }
+      }
+    }
+    if (mode === 'danger-full-access') return fresh ?? target
     if (mode === 'read-only') {
       throw new FsError(`cannot write "${target.displayPath}": file access denied under read-only mode`, 'FS_SANDBOX_DENIED')
     }
     // workspace-write: containment on the FRESH canonical path (catches a
     // symlink ancestor swapped since the tool resolved this target), and the
     // mutation delegates with THIS fresh target — never the stale one.
-    const fresh = await this.resolve(target.displayPath)
+    fresh ??= await this.resolve(target.displayPath)
     let contained = false
     for (const root of writableRoots(policy)) {
       if (await isPathUnder(fresh.targetKey, root)) {

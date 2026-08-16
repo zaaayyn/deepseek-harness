@@ -234,6 +234,97 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('admits a declared text-only selection while image content remains visible', async () => {
+    const { ctx, agent, sessionId } = await harness()
+    registerTextOnly(ctx)
+    const api = createApiProxy(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const image = {
+      type: 'image' as const,
+      attachment: { attachmentId: 'att-history', mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 },
+    }
+    agent.session.append('user/message', {
+      id: 'image-message', role: 'user', source: { kind: 'user' }, content: [image],
+    } as never, { surfaceOp: 'append' })
+
+    // The bridge's image-admission declaration lets a session holding images
+    // switch to the text-only route it covers: the plugin converts the images
+    // to text at request time, so the model never receives the bytes.
+    const dispose = ctx.llm.declareImageInput('text-only', 'plain')
+    expect(expectValue(await api.sessions.selectModel(request({
+      sessionId, provider: 'text-only', model: 'plain',
+    }))).selected).toEqual({ provider: 'text-only', model: 'plain' })
+    dispose()
+    await ctx.fiber.dispose()
+  })
+
+  it('refuses a prompt carrying an image on a text-only route and admits it once declared', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SystemPrompt, { persona: '' })
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(UserQuestionService)
+    await ctx.plugin(AgentRegistry)
+    registerTextOnly(ctx)
+    const saveImage = vi.fn((input: { data: Uint8Array; mediaType: 'image/png'; name?: string }) => Promise.resolve({
+      attachmentId: `att-${String(input.data[0])}`,
+      mediaType: input.mediaType,
+      bytes: input.data.byteLength,
+      width: 1,
+      height: 1,
+      ...input.name === undefined ? {} : { name: input.name },
+    }))
+    ctx.provide('attachments', {
+      imageLimits: {
+        maxImageBytes: 4,
+        maxImagesPerMessage: 2,
+        maxMessageImageBytes: 4,
+        maxImagePixels: 4,
+        mediaTypes: ['image/png'],
+      },
+      validateImage: vi.fn(() => Promise.resolve()),
+      saveImage,
+    } as never)
+    const session = ctx.sessions.create()
+    session.append('request/header', {
+      header: { config: { provider: 'text-only', model: 'plain' } },
+      reason: 'initial',
+    })
+    const agent = {
+      id: session.id, session, status: 'running', ctx,
+      inbox: { nextTurn: [], nextStep: [] },
+    } as unknown as Agent
+    ctx.agents.register(agent)
+    const followup = vi.fn()
+    Object.assign(agent, { followup })
+    const api = createApiProxy(ctx, {
+      defaultModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-chat' }),
+      cwd: '/tmp',
+    })
+    const content = [
+      { type: 'image' as const, mediaType: 'image/png' as const, data: 'AQ==' },
+    ]
+
+    const refused = await api.sessions.prompt(request({
+      sessionId: session.id, mode: 'queue' as const, content,
+    }))
+    expect(refused.result).toMatchObject({
+      ok: false,
+      error: { code: 'attachment-error', details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' } },
+    })
+
+    const dispose = ctx.llm.declareImageInput('text-only', 'plain')
+    const admitted = await api.sessions.prompt(request({
+      sessionId: session.id, mode: 'queue' as const, content,
+    }))
+    expect(admitted.result.ok).toBe(true)
+    expect(followup).toHaveBeenCalledTimes(1)
+    dispose()
+    await ctx.fiber.dispose()
+  })
+
   it('authorizes attachment bytes only when the session event stream references the id', async () => {
     const { ctx, agent, sessionId } = await harness()
     const ref = {

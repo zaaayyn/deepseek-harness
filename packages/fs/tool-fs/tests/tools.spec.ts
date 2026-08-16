@@ -875,6 +875,16 @@ describe('sandbox escalation API (write/edit)', () => {
     expect(text(result)).not.toContain('[sandbox:')
   })
 
+  it('a protected-path refusal maps to its marker WITHOUT the escalation hint (no wider mode would pass)', async () => {
+    const { ctx, fs } = await setupConfining()
+    fs.rejectWith = new FsError('cannot write "a.txt": file access denied under a protected path', 'FS_PROTECTED_PATH')
+    const result = await call(ctx, 'write', { file_path: 'a.txt', content: 'x' }, escalationAgent())
+    expect(result.isError).toBe(true)
+    expect(text(result)).toContain('[sandbox: file access denied: protected path')
+    expect(text(result)).toContain('cannot write "a.txt": file access denied under a protected path')
+    expect(text(result)).not.toContain('retry this exact operation once with sandbox_permissions')
+  })
+
   it('an approved escalation stamps the granted mode onto that write', async () => {
     const { ctx, fs } = await setupConfining({ approval: true })
     ctx.on('approval/request', () => Promise.resolve('allowed-once' as const))

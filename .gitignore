@@ -38,3 +38,10 @@ apps/web/dist/
 worktrees/
 .agents/worktrees/
 .typert-*/
+
+# pnpm transient cache
+/.npm-tmp-cache/
+
+# launcher build outputs
+/launcher/desktop/dist/
+/launcher/desktop/dist-v2/

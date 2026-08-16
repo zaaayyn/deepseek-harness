@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { FsError } from '@deepseek-ai/dsh-fs'
 import type { FsInfo, FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
-import { sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
+import { protectedPathMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -79,7 +79,13 @@ class MutationPolicy {
   }
 
   mapError(error: unknown, policy: SandboxExecutionPolicy | undefined): unknown {
-    if (!(error instanceof FsError) || error.code !== 'FS_SANDBOX_DENIED') return error
+    if (!(error instanceof FsError)) return error
+    if (error.code === 'FS_PROTECTED_PATH') {
+      // A protected-path refusal carries no escalation hint: no wider mode
+      // would make the mutation pass.
+      return new FsError(`${protectedPathMarker()}\n${error.message}`, 'FS_PROTECTED_PATH', { cause: error })
+    }
+    if (error.code !== 'FS_SANDBOX_DENIED') return error
     const mode = (policy as SandboxExecutionPolicy).mode
     return new FsError(sandboxDenialMarker(mode), 'FS_SANDBOX_DENIED', { cause: error })
   }

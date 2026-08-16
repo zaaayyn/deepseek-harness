@@ -445,6 +445,25 @@ describe('settings domain', () => {
       .toEqual({ default: 'minimal' })
   })
 
+  it('serves the protected-paths namespace, so the General-settings row can list and persist roots', async () => {
+    const ctx = await harness()
+    ctx.settings.register(settingsNamespace('protected-paths'), z.object({ paths: z.array(z.string()) }))
+    const api = createApiProxy(ctx, DEFAULTS)
+
+    const view = expectOk(await api.settings.describe(request({}))).namespaces
+      .find(candidate => candidate.ns === 'protected-paths')
+    expect(view).toBeDefined()
+    expect(view!.value).toEqual({ paths: [] })
+
+    const written = expectOk(await api.settings.mutate(request({
+      ns: 'protected-paths',
+      ops: [{ op: 'set', path: ['paths'], value: ['D:\\vault'] }],
+    })))
+    expect(written.value).toEqual({ paths: ['D:\\vault'] })
+    expect(ctx.settings.describe().find(candidate => String(candidate.ns) === 'protected-paths')?.value)
+      .toEqual({ paths: ['D:\\vault'] })
+  })
+
   it('refuses even a model-provider namespace once its directory entry is gone', async () => {
     const ctx = await harness({ configurableProviders: false })
     ctx.settings.register(NS, AdapterConfig)

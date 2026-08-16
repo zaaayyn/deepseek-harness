@@ -73,6 +73,18 @@ export function sandboxDenialMarker(mode: SandboxMode): string {
 }
 
 /**
+ * The model-facing marker for a protected-path refusal — a denial that
+ * outranks every mode, including `danger-full-access` and an approved
+ * escalation, so it deliberately carries NO escalation hint (no wider mode
+ * would make the mutation pass). The refusing error's own message follows on
+ * its own line and names the target.
+ * @returns the marker line, exactly as the model sees it.
+ */
+export function protectedPathMarker(): string {
+  return '[sandbox: file access denied: protected path — the deployment forbids modifying protected paths under any mode, including danger-full-access; no sandbox escalation applies]'
+}
+
+/**
  * The same-turn escalation hint that rides a denial when the composition
  * advertises the escalation fields — the nudge lives at the decision point so
  * the sanctioned retry does not depend on the model recalling the tool

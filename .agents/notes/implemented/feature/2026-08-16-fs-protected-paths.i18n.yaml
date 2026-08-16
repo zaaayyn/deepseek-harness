@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-16-fs-protected-paths.md
+2026-08-16-fs-protected-paths.md: 779ef171343b460a88a1346f1315d69b63bcbacd
+2026-08-16-fs-protected-paths.zh.md: 087c541ce043d84916faa9ea625baf968af7a52b

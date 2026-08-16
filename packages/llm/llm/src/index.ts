@@ -288,6 +288,17 @@ export class LlmRuntime extends Service {
     string,
     (request: LlmModelDiscoveryRequest) => Promise<readonly LlmDiscoveredModel[]>
   >()
+  /**
+   * Image-admission overrides keyed by `provider\0model` (exact) or
+   * `provider\0*` (route-wide), counting how many live declarations hold each
+   * key. A declared route admits image input at the upload and model-switch
+   * gates even though its adapter declares text-only: the declaring plugin
+   * converts image blocks to text at request time, so the model never
+   * receives the bytes. Effect-bound, so a reloading plugin releases its
+   * declarations with its fiber; the count means one disposing caller cannot
+   * revoke a route another live caller still declares.
+   */
+  private imageAdmission = new Map<string, number>()
 
   constructor(ctx: Context) {
     super(ctx, 'llm')
@@ -622,6 +633,61 @@ export class LlmRuntime extends Service {
     signal?: AbortSignal,
   ): Promise<LlmResolvedModelInfo> {
     return this.resolveModelInfoFor(this.registration(provider), model, signal)
+  }
+
+  /**
+   * Declare one provider/model route as image-admissible regardless of its
+   * adapter-declared input modalities. The upload and model-switch gates
+   * consult this before refusing image content, so a bridge plugin that
+   * converts image blocks to text at request time can admit uploads on the
+   * text-only routes it covers without touching adapter metadata: the model
+   * catalog still reports the route's real (text-only) capability.
+   *
+   * The declaration is effect-bound like an adapter registration: it lives as
+   * long as the registering fiber and is released when that fiber disposes.
+   * Declaring an already-declared key is an idempotent no-op.
+   * @param provider - registered provider route to declare.
+   * @param model - exact model id; omitted to declare every model on the route.
+   * @returns the disposer removing exactly this declaration.
+   */
+  declareImageInput(provider: string, model?: string): () => void {
+    const key = `${provider}\0${model ?? '*'}`
+    return this.ctx.effect(function* (this: LlmRuntime) {
+      this.imageAdmission.set(key, (this.imageAdmission.get(key) ?? 0) + 1)
+      yield () => {
+        const count = (this.imageAdmission.get(key) ?? 1) - 1
+        if (count <= 0) this.imageAdmission.delete(key)
+        else this.imageAdmission.set(key, count)
+      }
+    }.bind(this), `llm.declareImageInput(${key})`)
+  }
+
+  /**
+   * Whether one exact route admits image input at the upload and switch
+   * gates. True when the route is declared via {@link declareImageInput}, or
+   * when the adapter's resolved metadata does not positively exclude images
+   * (an explicit `image` modality or an absent modality list). Only a
+   * positively text-only route with no declaration is refused.
+   * @param provider - registered provider route.
+   * @param model - exact model id.
+   * @param signal - optional cancellation for adapter-owned metadata lookup.
+   * @returns whether the route admits image content.
+   */
+  async isImageAdmitted(provider: string, model: string, signal?: AbortSignal): Promise<boolean> {
+    if (this.imageAdmission.has(`${provider}\0*`) || this.imageAdmission.has(`${provider}\0${model}`)) {
+      return true
+    }
+    let info: LlmResolvedModelInfo
+    try {
+      info = await this.resolveModelInfo(provider, model, signal)
+    } catch {
+      // An unresolvable route (a stale provider id left by a removed
+      // wrapper, for example) admits nothing: refusing is the fail-closed
+      // answer, so the admission gates reject instead of surfacing a lookup
+      // error at the upload or switch boundary.
+      return false
+    }
+    return info.inputModalities === undefined || info.inputModalities.includes('image')
   }
 
   private async resolveModelInfoFor(

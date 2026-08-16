@@ -11,10 +11,18 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import SandboxPolicyService, { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
+import { SettingsProvider } from '@deepseek-ai/dsh-settings'
+import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
+import SandboxPolicyService, {
+  PROTECTED_PATHS_SETTINGS_NAMESPACE, SANDBOX_MODES, effectiveSandboxMode, setSandboxMode,
+} from '@deepseek-ai/dsh-sandbox-policy'
 import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 
-async function mounted(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot?: string } = {}) {
+async function mounted(config: {
+  mode?: 'read-only' | 'workspace-write' | 'danger-full-access'
+  workspaceRoot?: string
+  protectedPaths?: string[]
+} = {}) {
   const ctx = new Context()
   await ctx.plugin(SandboxPolicyService, config)
   return ctx
@@ -123,6 +131,39 @@ describe('SandboxPolicyService', () => {
     expect(ctx.sandboxPolicy.resolve({ session: session('sess-no-cwd') }).workspaceRoot).toBe(resolve('/fallback'))
   })
 
+  it('carries no protectedPaths when the deployment protects nothing (absent, not empty)', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access' })
+    expect('protectedPaths' in ctx.sandboxPolicy.resolve()).toBe(false)
+    expect(ctx.sandboxPolicy.protectedPaths).toEqual([])
+  })
+
+  it('resolves configured protected roots to canonical absolutes on every resolve', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access', protectedPaths: ['/vault/../vault/./docs', '/keep'] })
+    expect(ctx.sandboxPolicy.protectedPaths).toEqual([resolve('/vault/docs'), resolve('/keep')])
+    expect(ctx.sandboxPolicy.resolve()).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve(process.cwd()),
+      protectedPaths: [resolve('/vault/docs'), resolve('/keep')],
+    })
+    expect(ctx.sandboxPolicy.resolve({ session: session('sess-protected', '/projects/current') })).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve('/projects/current'),
+      protectedPaths: [resolve('/vault/docs'), resolve('/keep')],
+      sessionId: 'sess-protected',
+    })
+  })
+
+  it('an approved mode override retains the protected roots', async () => {
+    const ctx = await mounted({ mode: 'read-only', protectedPaths: ['/keep'] })
+    const active = session('sess-protected-esc', '/projects/current')
+    expect(ctx.sandboxPolicy.resolve({ session: active, mode: 'danger-full-access' })).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve('/projects/current'),
+      protectedPaths: [resolve('/keep')],
+      sessionId: 'sess-protected-esc',
+    })
+  })
+
   it('rejects a mode outside the closed vocabulary at load', async () => {
     const ctx = new Context()
     // schemastery rejects the union violation when the plugin loads.
@@ -142,7 +183,11 @@ describe('SandboxPolicyService', () => {
 })
 
 describe('sandbox:policy request context', () => {
-  async function promptMounted(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot?: string } = {}): Promise<Context> {
+  async function promptMounted(config: {
+    mode?: 'read-only' | 'workspace-write' | 'danger-full-access'
+    workspaceRoot?: string
+    protectedPaths?: string[]
+  } = {}): Promise<Context> {
     const ctx = new Context()
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(SandboxPolicyService, config)
@@ -159,6 +204,22 @@ describe('sandbox:policy request context', () => {
     } as const
 
     expect(await policyContext(ctx, session(`sess-${mode}`, '/projects/../projects/current'))).toBe(expected[mode])
+  })
+
+  it('appends the exact protected-paths clause in every mode once configured', async () => {
+    const protectedRoots = [resolve('/keep/docs')]
+    const suffix = ` The following paths are protected and cannot be modified by any available operation in any mode, including an approved sandbox escalation: ${JSON.stringify(protectedRoots)}.`
+    for (const mode of ['read-only', 'workspace-write', 'danger-full-access'] as const) {
+      const ctx = await promptMounted({ mode, protectedPaths: ['/keep/docs'] })
+      const rendered = await policyContext(ctx, session(`sess-protected-${mode}`, '/projects/current'))
+      expect(rendered?.endsWith(suffix)).toBe(true)
+      expect(rendered).toContain(JSON.stringify(protectedRoots))
+    }
+    const danger = await policyContext(await promptMounted({ mode: 'danger-full-access', protectedPaths: ['/keep/docs'] }), session('sess-protected', '/projects/current'))
+    expect(danger).toBe(
+      'Current DSH file policy: danger-full-access. The DSH file sandbox does not restrict file modifications by available operations.'
+      + suffix,
+    )
   })
 
   it('keeps the complete rendered prompt byte-stable across TMPDIR changes', async () => {
@@ -204,6 +265,90 @@ describe('sandbox:policy request context', () => {
 
     expect(await policyContext(ctx, resumed)).toContain('workspace-write')
     expect((await ctx.systemPrompt.assemble()).contexts.find(context => context.name === 'sandbox:policy')?.text).toBe('')
+  })
+})
+
+describe('runtime-managed protected paths (the settings section)', () => {
+  /** Writable memory provider for the settings-section lifecycle specs. */
+  class MemorySettings extends SettingsProvider {
+    readonly doc: Record<string, unknown> = {}
+    readonly writable = true
+
+    protected load(): Promise<Record<string, unknown>> {
+      return Promise.resolve(structuredClone(this.doc))
+    }
+
+    protected persist(ns: SettingsNamespace, section: Record<string, unknown>): Promise<void> {
+      this.doc[ns] = structuredClone(section)
+      return Promise.resolve()
+    }
+  }
+
+  async function mountedWithSettings(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; protectedPaths?: string[] } = {}) {
+    const ctx = new Context()
+    await ctx.plugin(MemorySettings)
+    await ctx.plugin(SandboxPolicyService, config)
+    return ctx
+  }
+
+  it('registers the namespace and unions the deployment baseline with the settings section, deduplicated by canonical identity', async () => {
+    const ctx = await mountedWithSettings({ mode: 'danger-full-access', protectedPaths: ['/vault'] })
+    expect(ctx.sandboxPolicy.resolve()).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve(process.cwd()),
+      protectedPaths: [resolve('/vault')],
+    })
+    expect(ctx.settings.describe().map(view => String(view.ns))).toContain('protected-paths')
+
+    // '/vault/../vault' canonicalizes to the baseline root and dedupes; the
+    // union keeps the deployment-locked root even though the user section
+    // replaced the namespace value wholesale.
+    await ctx.settings.update(PROTECTED_PATHS_SETTINGS_NAMESPACE, { paths: ['/docs', '/vault/../vault', '/keep'] })
+    expect(ctx.sandboxPolicy.resolve()).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve(process.cwd()),
+      protectedPaths: [resolve('/vault'), resolve('/docs'), resolve('/keep')],
+    })
+    expect(ctx.sandboxPolicy.resolve({ session: session('sess-settings', '/projects/current') })).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve('/projects/current'),
+      protectedPaths: [resolve('/vault'), resolve('/docs'), resolve('/keep')],
+      sessionId: 'sess-settings',
+    })
+  })
+
+  it('a user section can add protected roots but never remove a deployment-locked one', async () => {
+    const ctx = await mountedWithSettings({ mode: 'danger-full-access', protectedPaths: ['/vault'] })
+    await ctx.settings.update(PROTECTED_PATHS_SETTINGS_NAMESPACE, { paths: ['/docs'] })
+    expect(ctx.sandboxPolicy.resolve().protectedPaths).toEqual([resolve('/vault'), resolve('/docs')])
+    await ctx.settings.update(PROTECTED_PATHS_SETTINGS_NAMESPACE, { paths: [] })
+    expect(ctx.sandboxPolicy.resolve().protectedPaths).toEqual([resolve('/vault')])
+  })
+
+  it('renders the merged protected list in the sandbox:policy context', async () => {
+    const ctx = await mountedWithSettings({ mode: 'danger-full-access' })
+    await ctx.plugin(SystemPrompt)
+    await ctx.settings.update(PROTECTED_PATHS_SETTINGS_NAMESPACE, { paths: ['/keep/docs'] })
+    const rendered = await policyContext(ctx, session('sess-settings-context', '/projects/current'))
+    expect(rendered).toContain(JSON.stringify([resolve('/keep/docs')]))
+  })
+
+  it('falls back to the deployment baseline when no settings provider is composed', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access', protectedPaths: ['/vault'] })
+    expect(ctx.sandboxPolicy.resolve()).toEqual({
+      mode: 'danger-full-access',
+      workspaceRoot: resolve(process.cwd()),
+      protectedPaths: [resolve('/vault')],
+    })
+  })
+
+  it('disposes the namespace registration with the owning fiber (HMR safety)', async () => {
+    const ctx = new Context()
+    await ctx.plugin(MemorySettings)
+    const fiber = await ctx.plugin(SandboxPolicyService, {})
+    expect(ctx.settings.describe().map(view => String(view.ns))).toContain('protected-paths')
+    await fiber.dispose()
+    expect(ctx.settings.describe().map(view => String(view.ns))).not.toContain('protected-paths')
   })
 })
 

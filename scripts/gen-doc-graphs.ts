@@ -413,7 +413,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     mode: 'core',
     implementations: [],
     consumers: ['bash-sandbox', 'fs-sandbox', 'terminal-bash'],
-    note: 'The one home for the deployment default mode + workspace root; only the sandboxed executor and provider read the service (the tool layers use the pure `sandbox/mode` fold it also exports). Both enforcing families read it so bash and fs cannot confine to different roots.',
+    note: 'The one home for the deployment default mode + workspace root + protected paths; only the sandboxed executor and provider read the service (the tool layers use the pure `sandbox/mode` fold it also exports). Both enforcing families read it so bash and fs cannot confine to different roots.',
   },
   {
     key: 'approval',

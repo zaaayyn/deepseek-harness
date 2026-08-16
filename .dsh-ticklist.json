@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "todos": [
+    {
+      "id": "msv8fdvm3w3mon",
+      "text": "UI整合github管理",
+      "done": false,
+      "createdAt": 1786850121730
+    }
+  ],
+  "ideas": [
+    {
+      "id": "msv8fnrudcpmsr",
+      "text": "实现论文管理模式",
+      "createdAt": 1786850134554
+    }
+  ]
+}

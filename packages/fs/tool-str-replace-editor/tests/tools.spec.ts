@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -64,7 +65,11 @@ function call(ctx: Context, owner: Agent | undefined, args: unknown) {
 
 async function setup(
   config: ToolStrReplaceEditor.Config = {},
-  options: { fsPolicy?: boolean; sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access' } = {},
+  options: {
+    fsPolicy?: boolean
+    sandboxMode?: 'read-only' | 'workspace-write' | 'danger-full-access'
+    protectedPaths?: string[]
+  } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-tool-str-replace-editor-'))
   roots.push(root)
@@ -76,7 +81,11 @@ async function setup(
   if (options.sandboxMode === undefined) {
     await ctx.plugin(LocalFileSystem, { cwd: root })
   } else {
-    await ctx.plugin(SandboxPolicy, { mode: options.sandboxMode, workspaceRoot: root })
+    await ctx.plugin(SandboxPolicy, {
+      mode: options.sandboxMode,
+      workspaceRoot: root,
+      ...options.protectedPaths === undefined ? {} : { protectedPaths: options.protectedPaths },
+    })
     await ctx.plugin(SandboxedFileSystem, { cwd: root })
   }
   if (options.fsPolicy === true) await ctx.plugin(FsPolicy)
@@ -497,6 +506,18 @@ describe('tool-str-replace-editor', () => {
       file_text: 'blocked',
     })
     expect(ownerless.error).toMatchObject({ info: { code: 'FS_SANDBOX_DENIED' } })
+  })
+
+  it('maps a protected-path refusal to its marker without the escalation hint', async () => {
+    const vault = await mkdtemp(join(tmpdir(), 'dsh-tool-str-replace-editor-vault-'))
+    roots.push(vault)
+    const { ctx, owner } = await setup({}, { sandboxMode: 'danger-full-access', protectedPaths: [vault] })
+    const path = join(vault, 'vault.txt')
+    const result = await call(ctx, owner, { command: 'create', path, file_text: 'blocked' })
+    expect(result.error).toMatchObject({ info: { code: 'FS_PROTECTED_PATH' } })
+    expect(text(result)).toContain('[sandbox: file access denied: protected path')
+    expect(text(result)).not.toContain('sandbox_permissions')
+    expect(existsSync(path)).toBe(false)
   })
 
   it('preserves tabs outside the edited region', async () => {

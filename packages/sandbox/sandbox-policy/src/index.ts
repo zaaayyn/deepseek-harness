@@ -24,10 +24,25 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent'
 import { canonicalPath, type SandboxExecutionPolicy, type SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { Session } from '@deepseek-ai/dsh-session'
+import { installSettingsSection, settingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { effectiveSandboxMode } from './session-mode.ts'
 
 export { SANDBOX_MODES, effectiveSandboxMode, setSandboxMode } from './session-mode.ts'
+
+/**
+ * The settings namespace carrying user-managed protected roots. The deployment
+ * baseline lives in {@link Config.protectedPaths}; the resolved settings
+ * section contributes runtime additions, and {@link SandboxPolicyService.resolve}
+ * unions the two (see the README for the merge contract).
+ */
+export const PROTECTED_PATHS_SETTINGS_NAMESPACE = settingsNamespace('protected-paths')
+
+/** The settings-section value for user-managed protected roots. */
+export interface ProtectedPathsSettings {
+  /** Absolute protected roots added at runtime through the settings document. */
+  paths: string[]
+}
 
 /** Resolve filesystem identity before lexical normalization can erase symlink-sensitive components. */
 function resolveWorkspaceRoot(path: string): string {
@@ -36,19 +51,25 @@ function resolveWorkspaceRoot(path: string): string {
 
 /** Render the policy without claiming which capabilities are mounted. */
 function renderPolicyContext(policy: SandboxExecutionPolicy): string {
+  let text: string
   switch (policy.mode) {
     case 'read-only':
-      return 'Current DSH file policy: read-only. Any available operation enforced by the DSH file sandbox cannot modify files in the standing mode. Do not refuse a required modification from this policy alone: try an available tool normally and follow any denial and escalation guidance it returns.'
+      text = 'Current DSH file policy: read-only. Any available operation enforced by the DSH file sandbox cannot modify files in the standing mode. Do not refuse a required modification from this policy alone: try an available tool normally and follow any denial and escalation guidance it returns.'
+      break
     case 'workspace-write':
-      return `Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: ${JSON.stringify(policy.workspaceRoot)}. Some platform temporary areas may also be writable.`
+      text = `Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: ${JSON.stringify(policy.workspaceRoot)}. Some platform temporary areas may also be writable.`
+      break
     case 'danger-full-access':
-      return 'Current DSH file policy: danger-full-access. The DSH file sandbox does not restrict file modifications by available operations.'
+      text = 'Current DSH file policy: danger-full-access. The DSH file sandbox does not restrict file modifications by available operations.'
+      break
     /* v8 ignore next 4 -- SandboxMode is a typed same-process closed union; this branch is only the static exhaustiveness guard. */
     default: {
       const mode: never = policy.mode
       throw new Error(`unreachable sandbox mode: ${String(mode)}`)
     }
   }
+  if ((policy.protectedPaths ?? []).length === 0) return text
+  return `${text} The following paths are protected and cannot be modified by any available operation in any mode, including an approved sandbox escalation: ${JSON.stringify(policy.protectedPaths)}.`
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -72,6 +93,13 @@ export interface Config {
    * `process.cwd()`). Normal agent calls use their session cwd instead.
    */
   workspaceRoot?: string
+  /**
+   * Roots whose descendants no file mutation may touch, regardless of mode —
+   * protected paths outrank `danger-full-access` and approved escalations
+   * (default: none). Each entry is resolved to its canonical absolute
+   * identity at load, exactly like `workspaceRoot`.
+   */
+  protectedPaths?: string[]
 }
 
 /** Inputs that select the sandbox policy for one capability call. */
@@ -95,12 +123,21 @@ export class SandboxPolicyService extends Service {
     // No schema default: process.cwd() is resolved in the constructor so the
     // stored root is always absolute regardless of how it was supplied.
     workspaceRoot: z.string(),
+    protectedPaths: z.array(z.string()),
   })
 
   /** The deployment default mode — the fallback beneath a session override. */
   readonly defaultMode: SandboxMode
   /** The absolute `workspace-write` fallback root for calls without a session cwd. */
   readonly workspaceRoot: string
+  /** Canonical protected roots from the deployment baseline; empty when the deployment protects no paths. */
+  readonly protectedPaths: readonly string[]
+  /**
+   * The authoritative protected-roots source: the resolved settings section
+   * while a settings provider is composed, else the empty section (the
+   * deployment baseline is merged separately in {@link resolve}).
+   */
+  private protectedPathsSource: () => ProtectedPathsSettings = () => ({ paths: [] })
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sandboxPolicy')
     // schemastery (static Config) already filled `mode`; the cast records that
@@ -108,6 +145,24 @@ export class SandboxPolicyService extends Service {
     // the process cwd is real branching, resolved absolute either way.
     this.defaultMode = config.mode as SandboxMode
     this.workspaceRoot = resolveWorkspaceRoot(config.workspaceRoot ?? process.cwd())
+    // schemastery fills absent array-typed keys with `[]` (the vendored
+    // Schema factory), so the baseline is always an array at runtime; the
+    // fallback only satisfies the Config interface's optionality.
+    /* v8 ignore next -- schemastery's array fill makes the ?? right side unreachable */
+    this.protectedPaths = (config.protectedPaths ?? []).map(resolveWorkspaceRoot)
+    // The runtime-managed protected-roots section: while a settings provider
+    // exists, `protected-paths` is registered with an empty composition base
+    // (the deployment baseline is NOT the base layer, because a user section
+    // would replace it wholesale; resolve() unions the two instead, so a user
+    // can never remove a deployment-locked root).
+    installSettingsSection(ctx, PROTECTED_PATHS_SETTINGS_NAMESPACE, z.object({
+      paths: z.array(z.string()).default([]),
+    }), { paths: [] }, {
+      setSource: (current) => {
+        this.protectedPathsSource = current
+      },
+      onChange: () => {},
+    })
 
     ctx.inject(['systemPrompt'], (scope: Context) => {
       scope.systemPrompt.context({
@@ -128,15 +183,28 @@ export class SandboxPolicyService extends Service {
    * mode outranks the session's last `sandbox/mode` event, which outranks the
    * deployment default. A session cwd is its workspace-write boundary; the
    * configured root is the fallback for agentless calls and sessions without a
-   * cwd.
+   * cwd. Protected paths are the union of the deployment baseline and the
+   * `protected-paths` settings section (canonicalized, deduplicated); they
+   * ride the policy whenever the union is non-empty, and enforcing backends
+   * apply them above every mode.
    * @param request - optional session and approved mode override.
-   * @returns the fully resolved per-call mode and absolute workspace root.
+   * @returns the fully resolved per-call mode, absolute workspace root, and
+   *   optional protected roots.
    */
   resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy {
     const { session } = request
+    // Effective protected roots = deployment baseline ∪ runtime settings,
+    // each canonicalized to absolute filesystem identity, deduplicated by
+    // that identity. The union is deliberate: a user-managed section can add
+    // protected roots but never remove a deployment-locked one.
+    const settingsPaths = this.protectedPathsSource().paths
+    const protectedPaths = settingsPaths.length === 0
+      ? this.protectedPaths
+      : [...new Set([...this.protectedPaths, ...settingsPaths.map(resolveWorkspaceRoot)])]
     return {
       mode: request.mode ?? (session === undefined ? undefined : this.overrideOf(session)) ?? this.defaultMode,
       workspaceRoot: resolveWorkspaceRoot(session?.header.cwd ?? this.workspaceRoot),
+      ...protectedPaths.length > 0 ? { protectedPaths } : {},
       ...session === undefined ? {} : { sessionId: session.id },
     }
   }

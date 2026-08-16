@@ -1,11 +1,12 @@
 /**
  * Tests for the sandbox-enforcing filesystem backend: the per-call policy fence
  * on write/edit (read-only denies, workspace-write contains, danger-full-access
- * passes through), reads always passing through, the capability fact, and the
- * containment matrix — `..` traversal, absolute paths outside, and symlink
- * escapes (a symlinked directory inside the workspace pointing out, and a new
- * file created under one). The fence is exercised on a real filesystem: a
- * denied write leaves no file on disk.
+ * passes through), the protected-paths deny-list that outranks every mode,
+ * reads always passing through, the capability fact, and the containment
+ * matrix — `..` traversal, absolute paths outside, and symlink escapes (a
+ * symlinked directory inside the workspace pointing out, and a new file
+ * created under one). The fence is exercised on a real filesystem: a denied
+ * write leaves no file on disk.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -23,13 +24,18 @@ import { SandboxedFileSystem } from '@deepseek-ai/dsh-fs-sandbox'
 let base: string
 let workspace: string
 let outside: string
+let protectedDir: string
 let ctx: Context
 let fs: SandboxedFileSystem
 let fiber: Awaited<ReturnType<Context['plugin']>>
 
-async function boot(mode: SandboxMode): Promise<void> {
+async function boot(mode: SandboxMode, protectedPaths?: string[]): Promise<void> {
   ctx = new Context()
-  await ctx.plugin(SandboxPolicyService, { mode, workspaceRoot: workspace })
+  await ctx.plugin(SandboxPolicyService, {
+    mode,
+    workspaceRoot: workspace,
+    ...protectedPaths === undefined ? {} : { protectedPaths },
+  })
   fiber = await ctx.plugin(SandboxedFileSystem, { cwd: workspace })
   fs = ctx.fs as SandboxedFileSystem
 }
@@ -43,8 +49,10 @@ beforeEach(async () => {
   base = await mkdtemp(join(homedir(), '.dsh-fssbx-'))
   workspace = join(base, 'ws')
   outside = join(base, 'out')
+  protectedDir = join(base, 'protected')
   await mkdir(workspace)
   await mkdir(outside)
+  await mkdir(protectedDir)
 })
 afterEach(async () => {
   await fiber?.dispose()
@@ -191,6 +199,91 @@ describe('danger-full-access', () => {
     const path = join(outside, 'free.txt')
     await fs.writeText(await target(path), 'free')
     expect(await readFile(path, 'utf8')).toBe('free')
+  })
+})
+
+describe('protected paths (the deny-list that outranks every mode)', () => {
+  it('denies a write under a protected root under danger-full-access, leaving no file', async () => {
+    await boot('danger-full-access', [protectedDir])
+    const path = join(protectedDir, 'vault.txt')
+    await expect(fs.writeText(await target(path), 'x')).rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('denies an edit under a protected root under danger-full-access, leaving content unchanged', async () => {
+    await boot('danger-full-access', [protectedDir])
+    const path = join(protectedDir, 'file.txt')
+    await writeFile(path, 'original')
+    await expect(fs.editText(await target(path), { oldString: 'original', newString: 'changed', replaceAll: false }))
+      .rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
+    expect(await readFile(path, 'utf8')).toBe('original')
+  })
+
+  it('the protected root itself is refused (path-equals-root containment branch)', async () => {
+    await boot('danger-full-access', [protectedDir])
+    await expect(fs.writeText(await target(protectedDir), 'x')).rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
+  })
+
+  it('reads under a protected root still pass (the deny-list gates mutations only)', async () => {
+    await boot('danger-full-access', [protectedDir])
+    const path = join(protectedDir, 'readable.txt')
+    await writeFile(path, 'hello')
+    expect(await fs.readText(await target(path))).toBe('hello')
+  })
+
+  it('leaves every non-protected mutation unfenced under danger-full-access', async () => {
+    await boot('danger-full-access', [protectedDir])
+    const inside = join(workspace, 'ok.txt')
+    await fs.writeText(await target(inside), 'inside')
+    expect(await readFile(inside, 'utf8')).toBe('inside')
+    const out = join(outside, 'ok.txt')
+    await fs.writeText(await target(out), 'out')
+    expect(await readFile(out, 'utf8')).toBe('out')
+  })
+
+  it('outranks read-only: the refusal names the protected path, not the standing mode', async () => {
+    await boot('read-only', [protectedDir])
+    await expect(fs.writeText(await target(join(protectedDir, 'x.txt')), 'x'))
+      .rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
+  })
+
+  it('outranks workspace-write containment on the same target', async () => {
+    await boot('workspace-write', [outside])
+    await expect(fs.writeText(await target(join(outside, 'x.txt')), 'x'))
+      .rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
+    // A workspace write outside the protected root still lands under containment.
+    const okPath = join(workspace, 'ok.txt')
+    await fs.writeText(await target(okPath), 'ok')
+    expect(await readFile(okPath, 'utf8')).toBe('ok')
+  })
+
+  it('a symlink inside the workspace pointing INTO a protected root is refused (canonicalized before the check)', async () => {
+    await boot('danger-full-access', [protectedDir])
+    await symlink(protectedDir, join(workspace, 'link'))
+    const path = join(workspace, 'link', 'f.txt')
+    await expect(fs.writeText(await target(path), 'x')).rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
+    expect(existsSync(join(protectedDir, 'f.txt'))).toBe(false)
+  })
+
+  it('an approved danger-full-access escalation stamp cannot override a protected root', async () => {
+    await boot('read-only')
+    const path = join(protectedDir, 'vault.txt')
+    await expect(fs.writeText(await target(path), 'x', undefined, undefined, {
+      mode: 'danger-full-access',
+      workspaceRoot: workspace,
+      protectedPaths: [protectedDir],
+    })).rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('the protected roots ride the per-call policy: a policy without them is not protected', async () => {
+    await boot('danger-full-access', [protectedDir])
+    const path = join(protectedDir, 'free.txt')
+    await fs.writeText(await target(path), 'free', undefined, undefined, { mode: 'danger-full-access', workspaceRoot: workspace })
+    expect(await readFile(path, 'utf8')).toBe('free')
+    // The standing policy still protects: a plain call under the same target is refused.
+    await expect(fs.writeText(await target(join(protectedDir, 'next.txt')), 'x'))
+      .rejects.toMatchObject({ code: 'FS_PROTECTED_PATH' })
   })
 })
 

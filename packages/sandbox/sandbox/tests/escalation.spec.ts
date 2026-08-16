@@ -12,6 +12,7 @@ import {
   WIDER_MODES,
   approveEscalation,
   escalationHintMarker,
+  protectedPathMarker,
   sandboxDenialMarker,
   validateEscalationArgs,
 } from '@deepseek-ai/dsh-sandbox'
@@ -51,6 +52,12 @@ describe('the model-facing markers', () => {
   it('the hint marker names the family subject', () => {
     expect(escalationHintMarker('command')).toContain('retry this exact command once with sandbox_permissions')
     expect(escalationHintMarker('operation')).toContain('retry this exact operation once with sandbox_permissions')
+  })
+
+  it('the protected-path marker names the hard refusal and promises no escalation', () => {
+    expect(protectedPathMarker()).toBe(
+      '[sandbox: file access denied: protected path — the deployment forbids modifying protected paths under any mode, including danger-full-access; no sandbox escalation applies]',
+    )
   })
 })
 

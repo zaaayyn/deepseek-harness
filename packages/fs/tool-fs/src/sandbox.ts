@@ -13,7 +13,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, sandboxDenialMarker, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
+import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, protectedPathMarker, sandboxDenialMarker, validateEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { FsError } from '@deepseek-ai/dsh-fs'
 
@@ -113,16 +113,23 @@ export class FsSandboxController {
    * same-turn escalation hint, so a policy denial reads identically to bash's
    * WHILE keeping the structured `FS_SANDBOX_DENIED` code — `ToolRuntime`
    * populates `result.error` only for `HarnessError` instances, so a plain
-   * `Error` would strip the code retry/observers key off. Any other error
-   * passes through unchanged. A `FS_SANDBOX_DENIED` only arises under a
+   * `Error` would strip the code retry/observers key off. A `FS_PROTECTED_PATH`
+   * becomes the protected-path marker WITHOUT the escalation hint — no wider
+   * mode would make the mutation pass, so hinting a retry would lie. Any other
+   * error passes through unchanged. A `FS_SANDBOX_DENIED` only arises under a
    * confining backend, which always advertises the escalation fields, so the
-   * hint always applies here.
+   * hint always applies here; `FS_PROTECTED_PATH` arises under any backend
+   * that mounts the shared policy home.
    * @param error - the error thrown by the mutation.
    * @param policy - the policy stamped onto the call (names the mode in the marker).
    * @returns the error to throw — the marker `FsError` for a sandbox denial, else the original.
    */
   mapError(error: unknown, policy: SandboxExecutionPolicy | undefined): unknown {
-    if (!(error instanceof FsError) || error.code !== 'FS_SANDBOX_DENIED') return error
+    if (!(error instanceof FsError)) return error
+    if (error.code === 'FS_PROTECTED_PATH') {
+      return new FsError(`${protectedPathMarker()}\n${error.message}`, 'FS_PROTECTED_PATH', { cause: error })
+    }
+    if (error.code !== 'FS_SANDBOX_DENIED') return error
     // A FS_SANDBOX_DENIED only arises under a confining backend, whose tool
     // path always resolves a policy before mutation.
     const mode = (policy as SandboxExecutionPolicy).mode

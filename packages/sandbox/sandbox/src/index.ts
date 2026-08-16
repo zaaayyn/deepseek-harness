@@ -14,6 +14,7 @@ export {
   WIDER_MODES,
   approveEscalation,
   escalationHintMarker,
+  protectedPathMarker,
   sandboxDenialMarker,
   validateEscalationArgs,
 } from './escalation.ts'
@@ -41,6 +42,14 @@ export interface SandboxExecutionPolicy {
   mode: SandboxMode
   /** Absolute root directory `workspace-write` may write under. */
   workspaceRoot: string
+  /**
+   * Canonical roots whose descendants no mutation may touch, regardless of
+   * mode — a protected path outranks `danger-full-access` and an approved
+   * escalation. Absent when the deployment protects no paths. The in-process
+   * filesystem fence (`@deepseek-ai/dsh-fs-sandbox`) enforces it; shell
+   * runners ignore it.
+   */
+  protectedPaths?: readonly string[]
   /**
    * Opaque identity of the calling session (the branded `dsh-session`
    * SessionId). Backends key per-session state off it (e.g. windows-acl gives

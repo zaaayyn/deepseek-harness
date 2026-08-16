@@ -1,0 +1,15 @@
+{
+  "name": "dsh-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local desktop shell for the DeepSeek Harness web UI (local-only tool under launcher/, NOT part of the repo workspace)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-packager . \"DeepSeek Harness Desktop\" --platform=win32 --arch=x64 --out=dist --icon=dsh-web.ico --app-version=0.1.0 --overwrite"
+  },
+  "devDependencies": {
+    "electron": "^43.4.0",
+    "electron-packager": "^17.1.2"
+  }
+}

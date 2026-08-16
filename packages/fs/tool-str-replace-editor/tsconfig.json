@@ -7,10 +7,12 @@
   "include": ["src"],
   "references": [
     { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
     { "path": "../../core/tools" },
     { "path": "../fs" },
     { "path": "../../sandbox/sandbox" },
     { "path": "../../sandbox/sandbox-policy" },
+    { "path": "../../settings/settings" },
     { "path": "../../runtime-diagnostics/invariants" }
   ]
 }

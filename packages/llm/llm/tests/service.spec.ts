@@ -597,6 +597,99 @@ describe('LlmRuntime', () => {
     })
   })
 
+  describe('image admission declarations', () => {
+    const textOnly = new class extends ScriptedAdapter {
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        return Promise.resolve({
+          provider, id: model, name: model,
+          inputModalities: ['text'],
+        })
+      }
+    }(SCRIPT)
+    const unknownModality = new class extends ScriptedAdapter {
+      override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+        return Promise.resolve({ provider, id: model, name: model })
+      }
+    }(SCRIPT)
+
+    it('refuses a positively text-only route without a declaration', async () => {
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter(['route'], textOnly)
+
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(false)
+    })
+
+    it('admits an exact declared model and withdraws on dispose', async () => {
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter(['route'], textOnly)
+
+      const dispose = ctx.llm.declareImageInput('route', 'model')
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(true)
+      // The declaration is exact: a sibling model on the same route stays refused.
+      await expect(ctx.llm.isImageAdmitted('route', 'other')).resolves.toBe(false)
+      dispose()
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(false)
+    })
+
+    it('admits every model on a declared route and releases with the fiber', async () => {
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter(['route'], textOnly)
+
+      const fiber = await ctx.plugin(Object.assign((inner: Context) => {
+        inner.llm.declareImageInput('route')
+      }, { inject: ['llm'] }))
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(true)
+      await expect(ctx.llm.isImageAdmitted('route', 'other')).resolves.toBe(true)
+      await fiber.dispose()
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(false)
+    })
+
+    it('is idempotent for an already-declared key', async () => {
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter(['route'], textOnly)
+
+      const first = ctx.llm.declareImageInput('route', 'model')
+      const second = ctx.llm.declareImageInput('route', 'model')
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(true)
+      first()
+      // Only the surviving declaration's disposer removes the last claim.
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(true)
+      second()
+      await expect(ctx.llm.isImageAdmitted('route', 'model')).resolves.toBe(false)
+    })
+
+    it('admits an unknown-modality or image-capable route without a declaration', async () => {
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter(['unknown'], unknownModality)
+      ctx.llm.registerAdapter(['seeing'], new class extends ScriptedAdapter {
+        override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+          return Promise.resolve({
+            provider, id: model, name: model,
+            inputModalities: ['text', 'image'],
+          })
+        }
+      }(SCRIPT))
+
+      await expect(ctx.llm.isImageAdmitted('unknown', 'model')).resolves.toBe(true)
+      await expect(ctx.llm.isImageAdmitted('seeing', 'model')).resolves.toBe(true)
+    })
+
+    it('answers false for an unresolvable route instead of throwing (fail closed)', async () => {
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter(['route'], textOnly)
+
+      // A stale provider id left by a removed wrapper must refuse admission
+      // cleanly at the gates rather than surfacing a lookup error.
+      await expect(ctx.llm.isImageAdmitted('vanished', 'model')).resolves.toBe(false)
+    })
+  })
+
   it('resolves detached model context independently of advisory catalog membership', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

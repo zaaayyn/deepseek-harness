@@ -264,6 +264,17 @@
     - id: ui-permission
       name: '@deepseek-ai/dsh-client-ui-permission-presets'
 
+    # The General-settings protected-paths row: the durable list the sandbox
+    # policy home unions with the deployment baseline and the filesystem
+    # fence enforces.
+    - id: ui-protected-paths
+      name: '@deepseek-ai/dsh-client-ui-protected-paths'
+
+    # The Plugins-settings local-dev tab: the read-only record of plugins
+    # developed in this harness session.
+    - id: ui-local-dev-plugins
+      name: '@deepseek-ai/dsh-client-ui-local-dev-plugins'
+
     # The agent-preset row in General settings: the default preset for
     # sessions created later. Absent a roster it renders nothing.
     - id: ui-agent-preset

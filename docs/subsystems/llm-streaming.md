@@ -800,6 +800,36 @@ async listModels(provider: string): Promise<LlmModelInfo[]>
 async resolveModelInfo( provider: string, model: string, signal?: AbortSignal, ): Promise<LlmResolvedModelInfo>
 
 /**
+ * Declare one provider/model route as image-admissible regardless of its
+ * adapter-declared input modalities. The upload and model-switch gates
+ * consult this before refusing image content, so a bridge plugin that
+ * converts image blocks to text at request time can admit uploads on the
+ * text-only routes it covers without touching adapter metadata: the model
+ * catalog still reports the route's real (text-only) capability.
+ *
+ * The declaration is effect-bound like an adapter registration: it lives as
+ * long as the registering fiber and is released when that fiber disposes.
+ * Declaring an already-declared key is an idempotent no-op.
+ * @param provider - registered provider route to declare.
+ * @param model - exact model id; omitted to declare every model on the route.
+ * @returns the disposer removing exactly this declaration.
+ */
+declareImageInput(provider: string, model?: string): () => void
+
+/**
+ * Whether one exact route admits image input at the upload and switch
+ * gates. True when the route is declared via {@link declareImageInput}, or
+ * when the adapter's resolved metadata does not positively exclude images
+ * (an explicit `image` modality or an absent modality list). Only a
+ * positively text-only route with no declaration is refused.
+ * @param provider - registered provider route.
+ * @param model - exact model id.
+ * @param signal - optional cancellation for adapter-owned metadata lookup.
+ * @returns whether the route admits image content.
+ */
+async isImageAdmitted(provider: string, model: string, signal?: AbortSignal): Promise<boolean>
+
+/**
  * Validate a conversation call config against its exact model capability and
  * materialize adapter-configured defaults. Unsupported explicit efforts
  * reject before provider I/O; no clamping or aliasing is performed. This

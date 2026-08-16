@@ -1,4 +1,4 @@
-/* Local-dev-plugins record tab: description, then one card per record. */
+/* Local-dev-plugins record tab: description, then one group per category. */
 
 .section {
   display: flex;
@@ -10,6 +10,20 @@
 .description {
   margin: 0;
   font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 20px;
   color: var(--dsw-alias-label-tertiary);
 }

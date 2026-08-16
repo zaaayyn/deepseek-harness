@@ -45,3 +45,6 @@ worktrees/
 # launcher build outputs
 /launcher/desktop/dist/
 /launcher/desktop/dist-v2/
+
+# stray debug log
+/debug.log

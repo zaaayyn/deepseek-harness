@@ -12,8 +12,8 @@ describe('ui-local-dev-plugins invariant companion', () => {
         registered = name
         return () => { disposed = true }
       },
-    } as never)
-    const disposer = await apply(ctx as never)
+    })
+    const disposer = await apply(ctx)
     expect(registered).toBe('@deepseek-ai/dsh-client-ui-local-dev-plugins')
     disposer()
     expect(disposed).toBe(true)

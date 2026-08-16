@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-本地开发插件记录标签插件（浏览器半区）：本 harness 会话中开发过的插件的只读台账，注册为插件设置分区的 `local-dev` 标签（order 20）——与内置的 `configurable`（插件配置）和 `all`（插件列表）标签并列。标签为每条记录渲染一张卡片：名称、状态徽标（`shipped` 已上线／`archived` 已废弃／`removed` 已移除）、实现形态徽标（`repo` 仓库正式包／`dynamic` 动态插件）、用途与说明行。
+本地开发插件记录标签插件（浏览器半区）：本 harness 会话中开发过的插件的只读台账，注册为插件设置分区的 `local-dev` 标签（order 20）——与内置的 `configurable`（插件配置）和 `all`（插件列表）标签并列。标签按生命周期分类（`available` 可用／`archived` 已废弃／`removed` 已移除）分组展示，每条记录一张卡片：名称、实现形态徽标（`repo` 仓库正式包／`dynamic` 动态插件／`standalone` 独立项目）、用途与说明行。
 
 记录以静态策划数组的形式存放在 `src/client/records.ts`；本地化文案位于语言字典的 `record.<id>.*` 键下。更新记录 = 一条数据加一段文案，然后重建——标签本身只读、不做任何网络调用，因此插件只需要 `slots` 与 `locale` 两个服务。
 

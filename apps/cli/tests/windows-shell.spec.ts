@@ -155,4 +155,20 @@ describe('shipped agent presets gate both shell tools by platform', () => {
     }
     expect(byId.get('terminal-pwsh')?.config).toMatchObject({ shellDialect: 'pwsh' })
   })
+
+  it('minimal disables its persistent PTY stack on Windows', () => {
+    const entries: unknown = yaml.load(
+      readFileSync(join(presetRoot, 'minimal', 'agent.cordis.yml'), 'utf8'),
+      { schema: entryListSchema },
+    )
+    if (!Array.isArray(entries)) throw new TypeError('minimal preset must parse to an entry array')
+    const group = entries.find((entry): entry is Record<string, unknown> => (
+      typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>).id === 'persistent-shell'
+    ))
+    if (group === undefined) throw new TypeError('minimal preset must mount persistent-shell')
+    expect(group.disabled).toMatchObject({ __jsExpr: expect.any(String) as string })
+    const expression = (group.disabled as { __jsExpr: string }).__jsExpr
+    expect(Boolean(evaluate({ process: { platform: 'win32' } }, expression)), 'persistent-shell on win32').toBe(true)
+    expect(Boolean(evaluate({ process: { platform: 'linux' } }, expression)), 'persistent-shell on linux').toBe(false)
+  })
 })

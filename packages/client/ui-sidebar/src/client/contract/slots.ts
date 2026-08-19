@@ -34,6 +34,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      */
     'sidebar.workspaces': { kind: 'single'; scope: 'root'; owner: SidebarSectionOwnerProps }
     /**
+     * The mode seat above the sidebar foot actions. Declared by this package's
+     * 'sidebar' entry; dsh-mode-switcher registers the Mode button here so it
+     * renders above Tools/Settings instead of sharing the footer action row.
+     */
+    'sidebar.mode': { kind: 'list'; scope: 'root'; owner: SidebarModeOwnerProps }
+    /**
      * The settings seat at the sidebar foot. Declared by this package's
      * 'sidebar' entry; ui-settings registers its trigger row + modal panel.
      * The sidebar passes only its column state — it holds no settings state.
@@ -79,6 +85,12 @@ export interface SidebarSettingsOwnerProps {
   wide: boolean
 }
 
+/** Owner share of the mode seat above the sidebar foot actions. */
+export interface SidebarModeOwnerProps {
+  /** Whether the sidebar renders wide content (false = 56px rail). */
+  wide: boolean
+}
+
 /** Owner share of an action rendered beside Settings at the sidebar foot. */
 export interface SidebarFooterActionOwnerProps {
   /** Whether the sidebar renders wide content (false = 56px rail). */
@@ -112,6 +124,7 @@ export type SidebarRootComponentProps =
     | 'sidebar.brand.mark'
     | 'sidebar.brand.name'
     | 'sidebar.workspaces'
+    | 'sidebar.mode'
     | 'sidebar.settings'
     | 'sidebar.footer.action'
   >

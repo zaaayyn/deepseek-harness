@@ -304,11 +304,16 @@
   flex-direction: column;
 }
 
+.modeArea,
 .settingsArea,
 .footerActions {
   flex: none;
   min-width: 0;
   width: 100%;
+}
+
+.modeArea {
+  display: flex;
 }
 
 .footerActions {
@@ -319,6 +324,7 @@
   align-items: center;
 }
 
+.collapsed .modeArea,
 .collapsed .settingsArea,
 .collapsed .footerActions {
   display: flex;

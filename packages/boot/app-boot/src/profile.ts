@@ -35,6 +35,18 @@ import { loadOverlayPatches } from './index.ts'
 /** Directory under the Harness home holding every profile. */
 export const PROFILES_DIR = 'profiles'
 
+/**
+ * Parse a manifest read from disk, tolerating a UTF-8 BOM. Windows editors and
+ * tooling (PowerShell `Set-Content -Encoding UTF8`, some IDEs) write `EF BB BF`
+ * ahead of UTF-8 content; `JSON.parse` rejects it with "Unexpected token".
+ * @param raw - the file contents as read (may start with a BOM).
+ * @returns the parsed manifest value.
+ */
+function parseManifestJson(raw: string): ProfileManifest {
+  const text = raw.charCodeAt(0) === 0xFEFF ? raw.slice(1) : raw
+  return JSON.parse(text) as ProfileManifest
+}
+
 /** The user patch layer inside a profile directory (hot-reloaded on long-lived surfaces). */
 export const PROFILE_PATCH_FILENAME = 'cordis.patch.yml'
 
@@ -224,7 +236,7 @@ export function healProfilesModuleFallback(installAnchor: string, home: string =
   const profilesDir = join(home, PROFILES_DIR)
   const modulesDir = join(profilesDir, 'node_modules')
   mkdirSync(modulesDir, { recursive: true })
-  const appManifest = JSON.parse(readFileSync(installAnchor, 'utf8')) as ProfileManifest
+  const appManifest = parseManifestJson(readFileSync(installAnchor, 'utf8'))
   const links = new Map<string, string>()
   /* v8 ignore next -- a real app manifest always declares its name */
   if (appManifest.name !== undefined) links.set(appManifest.name, dirname(installAnchor))
@@ -244,7 +256,7 @@ export function healProfilesModuleFallback(installAnchor: string, home: string =
       if (dir === undefined) continue
       links.set(dep, dir)
       const manifestPath = join(dir, 'package.json')
-      queue.push({ anchor: manifestPath, manifest: JSON.parse(readFileSync(manifestPath, 'utf8')) as ProfileManifest })
+      queue.push({ anchor: manifestPath, manifest: parseManifestJson(readFileSync(manifestPath, 'utf8')) })
     }
   }
   for (const [packageName, target] of links) {
@@ -269,7 +281,7 @@ export function readProfileManifest(binName: string, dir: string): ProfileManife
     throw new Error(`${binName}: failed to read profile manifest ${path}: ${String(error)}`)
   }
   // The field checks below validate the file data before trusting the parse type.
-  const parsed = JSON.parse(raw) as ProfileManifest | null
+  const parsed = parseManifestJson(raw)
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`${binName}: profile manifest ${path} must hold a JSON object`)
   }
@@ -387,7 +399,7 @@ export function loadProfile(
   const bundles = manifest.dsh?.profile?.bundles ?? []
   const layers = bundles.map((packageName): ProfileLayer => {
     const packageDir = resolveBundleDir(binName, packageName, installAnchor, dir)
-    const bundleManifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as ProfileManifest
+    const bundleManifest = parseManifestJson(readFileSync(join(packageDir, 'package.json'), 'utf8'))
     const declared = bundleManifest.dsh?.bundle?.patch
     if (declared === undefined) {
       throw new Error(`${binName}: profile bundle ${JSON.stringify(packageName)} declares no dsh.bundle in its package.json`)
